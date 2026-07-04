@@ -108,32 +108,40 @@ FUNCTION_MAP = {
 class LLMFileAssistant:
     """LLM-powered assistant for file operations."""
     
-    def __init__(self, provider: str = "openai", api_key: str = None):
+    def __init__(self, provider: str = "openai", api_key: str = None, model: str = None):
         """
         Initialize the assistant with an LLM provider.
         
         Args:
-            provider: LLM provider ('openai' or 'anthropic')
+            provider: LLM provider ('mock', 'openai', or 'anthropic')
             api_key: API key for the provider (or set via environment variable)
+            model: Model name to use (optional, sensible defaults are applied)
         """
         self.provider = provider.lower()
+        self.conversation_history = []
+
+        # Mock mode never needs an API key or a model, so short-circuit here.
+        if self.provider == "mock":
+            self.client = None
+            self.api_key = None
+            self.model = None
+            return
+
         self.api_key = api_key or os.getenv(
             "OPENAI_API_KEY" if self.provider == "openai" else "ANTHROPIC_API_KEY"
         )
-        
+
         if not self.api_key:
             raise ValueError(f"API key required. Set {self.provider.upper()}_API_KEY environment variable.")
-        
-        self.conversation_history = []
-        
-        if self.provider == "mock":
-            self.client = None
-        elif self.provider == "openai":
+
+        if self.provider == "openai":
             import openai
             self.client = openai.OpenAI(api_key=self.api_key)
+            self.model = model or "gpt-4o-mini"
         elif self.provider == "anthropic":
             import anthropic
             self.client = anthropic.Anthropic(api_key=self.api_key)
+            self.model = model or "claude-sonnet-4-6"
         else:
             raise ValueError(
                 "Provider must be 'mock', 'openai', or 'anthropic'"
@@ -319,106 +327,106 @@ class LLMFileAssistant:
         """
         query = user_message.lower()
 
-    # List resumes
-    if "read all resumes" in query or (
-        "list" in query and "resume" in query
-    ):
+        # List resumes
+        if "read all resumes" in query or (
+            "list" in query and "resume" in query
+        ):
 
-        files = list_files("resumes")
+            files = list_files("resumes")
 
-        if not files:
-            return "No resume files found."
+            if not files:
+                return "No resume files found."
 
-        response = "Found these resumes:\n\n"
+            response = "Found these resumes:\n\n"
 
-        for file in files:
-            response += f"- {file['name']}\n"
+            for file in files:
+                response += f"- {file['name']}\n"
 
-        return response
+            return response
 
-    # Read one resume
-    if "read" in query:
+        # Read one resume
+        if "read" in query:
 
-        files = list_files("resumes")
+            files = list_files("resumes")
 
-        for file in files:
+            for file in files:
 
-            if file["name"].lower() in query:
+                if file["name"].lower() in query:
 
-                result = read_file(
-                    f"resumes/{file['name']}"
+                    result = read_file(
+                        f"resumes/{file['name']}"
+                    )
+
+                    if result["success"]:
+                        return result["content"]
+
+                    return result["error"]
+
+            return "Resume not found."
+
+        # Search Python
+        if "python" in query:
+
+            files = list_files("resumes")
+
+            matched = []
+
+            for file in files:
+
+                result = search_in_file(
+                    f"resumes/{file['name']}",
+                    "Python"
                 )
 
-                if result["success"]:
-                    return result["content"]
+                if (
+                    result["success"]
+                    and result["total_matches"] > 0
+                ):
+                    matched.append(file["name"])
 
+            if matched:
+
+                return (
+                    "Resumes mentioning Python:\n\n"
+                    + "\n".join(matched)
+                )
+
+            return "No resumes mention Python."
+
+        # Create summary
+        if "summary" in query:
+
+            files = list_files("resumes")
+
+            if not files:
+                return "No resumes found."
+
+            filename = files[0]["name"]
+
+            result = read_file(f"resumes/{filename}")
+
+            if not result["success"]:
                 return result["error"]
 
-        return "Resume not found."
+            content = result["content"][:600]
 
-    # Search Python
-    if "python" in query:
-
-        files = list_files("resumes")
-
-        matched = []
-
-        for file in files:
-
-            result = search_in_file(
-                f"resumes/{file['name']}",
-                "Python"
+            summary = (
+                f"Summary of {filename}\n\n"
+                + content
             )
 
-            if (
-                result["success"]
-                and result["match_count"] > 0
-            ):
-                matched.append(file["name"])
+            output = f"output/{filename}_summary.txt"
 
-        if matched:
+            write_file(output, summary)
 
             return (
-                "Resumes mentioning Python:\n\n"
-                + "\n".join(matched)
+                f"Summary created successfully.\n"
+                f"Saved to {output}"
             )
 
-        return "No resumes mention Python."
-
-    # Create summary
-    if "summary" in query:
-
-        files = list_files("resumes")
-
-        if not files:
-            return "No resumes found."
-
-        filename = files[0]["name"]
-
-        result = read_file(f"resumes/{filename}")
-
-        if not result["success"]:
-            return result["error"]
-
-        content = result["content"][:600]
-
-        summary = (
-            f"Summary of {filename}\n\n"
-            + content
-        )
-
-        output = f"output/{filename}_summary.txt"
-
-        write_file(output, summary)
-
         return (
-            f"Summary created successfully.\n"
-            f"Saved to {output}"
+            "Mock assistant could not understand your request."
         )
-
-    return (
-        "Mock assistant could not understand your request."
-    )
 
 def main():
     """Example usage of the LLM File Assistant."""
