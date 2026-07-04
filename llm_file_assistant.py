@@ -2,6 +2,11 @@
 
 import os
 import json
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from typing import List, Dict, Any
 from fs_tools import read_file, list_files, write_file, search_in_file
 
@@ -121,16 +126,18 @@ class LLMFileAssistant:
         
         self.conversation_history = []
         
-        if self.provider == "openai":
+        if self.provider == "mock":
+            self.client = None
+        elif self.provider == "openai":
             import openai
             self.client = openai.OpenAI(api_key=self.api_key)
-            self.model = "gpt-4-turbo-preview"
         elif self.provider == "anthropic":
             import anthropic
             self.client = anthropic.Anthropic(api_key=self.api_key)
-            self.model = "claude-3-5-sonnet-20241022"
         else:
-            raise ValueError(f"Unsupported provider: {provider}")
+            raise ValueError(
+                "Provider must be 'mock', 'openai', or 'anthropic'"
+            )
     
     def execute_function(self, function_name: str, arguments: Dict[str, Any]) -> Any:
         """Execute a tool function and return the result."""
@@ -295,7 +302,9 @@ class LLMFileAssistant:
         Returns:
             Assistant's response
         """
-        if self.provider == "openai":
+        if self.provider == "mock":
+            return self.chat_mock(user_message)
+        elif self.provider == "openai":
             return self.chat_openai(user_message)
         else:
             return self.chat_anthropic(user_message)
@@ -304,16 +313,124 @@ class LLMFileAssistant:
         """Reset conversation history."""
         self.conversation_history = []
 
+    def chat_mock(self, user_message: str) -> str:
+        """
+        Offline mock assistant that simulates LLM tool calling.
+        """
+        query = user_message.lower()
+
+    # List resumes
+    if "read all resumes" in query or (
+        "list" in query and "resume" in query
+    ):
+
+        files = list_files("resumes")
+
+        if not files:
+            return "No resume files found."
+
+        response = "Found these resumes:\n\n"
+
+        for file in files:
+            response += f"- {file['name']}\n"
+
+        return response
+
+    # Read one resume
+    if "read" in query:
+
+        files = list_files("resumes")
+
+        for file in files:
+
+            if file["name"].lower() in query:
+
+                result = read_file(
+                    f"resumes/{file['name']}"
+                )
+
+                if result["success"]:
+                    return result["content"]
+
+                return result["error"]
+
+        return "Resume not found."
+
+    # Search Python
+    if "python" in query:
+
+        files = list_files("resumes")
+
+        matched = []
+
+        for file in files:
+
+            result = search_in_file(
+                f"resumes/{file['name']}",
+                "Python"
+            )
+
+            if (
+                result["success"]
+                and result["match_count"] > 0
+            ):
+                matched.append(file["name"])
+
+        if matched:
+
+            return (
+                "Resumes mentioning Python:\n\n"
+                + "\n".join(matched)
+            )
+
+        return "No resumes mention Python."
+
+    # Create summary
+    if "summary" in query:
+
+        files = list_files("resumes")
+
+        if not files:
+            return "No resumes found."
+
+        filename = files[0]["name"]
+
+        result = read_file(f"resumes/{filename}")
+
+        if not result["success"]:
+            return result["error"]
+
+        content = result["content"][:600]
+
+        summary = (
+            f"Summary of {filename}\n\n"
+            + content
+        )
+
+        output = f"output/{filename}_summary.txt"
+
+        write_file(output, summary)
+
+        return (
+            f"Summary created successfully.\n"
+            f"Saved to {output}"
+        )
+
+    return (
+        "Mock assistant could not understand your request."
+    )
 
 def main():
     """Example usage of the LLM File Assistant."""
     import sys
     
     # Choose provider (default to OpenAI)
-    provider = os.getenv("LLM_PROVIDER", "openai")
+    # provider = os.getenv("LLM_PROVIDER", "openai")
+    provider = os.getenv("LLM_PROVIDER", "mock")
     
-    print(f"🤖 LLM File Assistant ({provider.upper()})")
-    print("=" * 50)
+    if provider == "mock":
+        print("Running in Offline Mock Mode (No API Key Required)")
+        print("=" * 50)
     
     try:
         assistant = LLMFileAssistant(provider=provider)
